@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<title>FPV DUCK 3D // AIR65 II SIM</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; touch-action: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #05020a; font-family: -apple-system, BlinkMacSystemFont, "SF Mono", Menlo, monospace; color: #f4f0ff; }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  /* OSD Overlay */
+  #osd { position: fixed; inset: 0; pointer-events: none; padding: env(safe-area-inset-top, 14px) 18px env(safe-area-inset-bottom, 14px); display: flex; flex-direction: column; justify-content: space-between; }
+  .top-bar { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+  .osd-pill { background: rgba(12, 6, 24, 0.72); border: 1px solid rgba(182, 102, 255, 0.35); padding: 6px 10px; border-radius: 8px; font-size: 12px; letter-spacing: 0.6px; backdrop-filter: blur(6px); }
+  .osd-pill strong { color: #ff4fd8; }
+  .btn-row { pointer-events: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+  button { background: rgba(28, 12, 54, 0.85); color: #fff; border: 1px solid #a855f7; border-radius: 8px; padding: 7px 11px; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+  button:active { background: #a855f7; }
+
+  #center-crosshair { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 24px; height: 24px; pointer-events: none; opacity: 0.65; }
+  #center-crosshair::before, #center-crosshair::after { content: ""; position: absolute; background: #38bdf8; }
+  #center-crosshair::before { left: 11px; top: 0; width: 2px; height: 24px; }
+  #center-crosshair::after { top: 11px; left: 0; width: 24px; height: 2px; }
+
+  #trick-banner { position: fixed; top: 24%; left: 50%; transform: translate(-50%, -50%); font-size: 22px; font-weight: 900; letter-spacing: 2px; color: #38bdf8; text-shadow: 0 0 18px #a855f7; opacity: 0; transition: opacity 0.25s ease; text-align: center; pointer-events: none; }
+
+  /* Dual Touch Sticks */
+  .sticks-layer { position: fixed; inset: 0; pointer-events: none; }
+  .stick-zone { position: absolute; bottom: max(22px, env(safe-area-inset-bottom, 22px)); width: 136px; height: 136px; border-radius: 50%; background: rgba(255, 255, 255, 0.04); border: 1.5px solid rgba(168, 85, 247, 0.45); pointer-events: auto; }
+  #left-zone { left: max(22px, env(safe-area-inset-left, 22px)); }
+  #right-zone { right: max(22px, env(safe-area-inset-right, 22px)); }
+  .stick-knob { position: absolute; width: 48px; height: 48px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #ff4fd8, #7e22ce); border: 2px solid #fff; left: 44px; top: 44px; box-shadow: 0 0 16px rgba(255, 79, 216, 0.6); pointer-events: none; }
+</style>
+</head>
+<body>
+
+<div id="osd">
+  <div class="top-bar">
+    <div class="osd-pill"><strong>@FPV_DUCK01</strong> // AIR65 II 1S &nbsp;|&nbsp; <span id="pad-status">TOUCH MODE 2</span></div>
+    <div class="osd-pill">ALT <strong id="alt-val">12m</strong> &nbsp;|&nbsp; SPD <strong id="spd-val">0</strong> km/h &nbsp;|&nbsp; PTS <strong id="pts-val">0</strong></div>
+    <div class="btn-row">
+      <button id="thr-btn">THR: BOTTOM-0</button>
+      <button id="cam-btn">UPTILT: 25°</button>
+      <button id="rst-btn">RESET [R]</button>
+    </div>
+  </div>
+</div>
+
+<div id="center-crosshair"></div>
+<div id="trick-banner">POWERLOOP +500</div>
+
+<div class="sticks-layer" id="sticks-layer">
+  <div class="stick-zone" id="left-zone"><div class="stick-knob" id="left-knob"></div></div>
+  <div class="stick-zone" id="right-zone"><div class="stick-knob" id="right-knob"></div></div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+// --- SCENE & RENDERER ---
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x070312);
+scene.fog = new THREE.FogExp2(0x070312, 0.0026);
+
+const camera = new THREE.PerspectiveCamera(105, window.innerWidth / window.innerHeight, 0.1, 900);
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+document.body.prepend(renderer.domElement);
+
+// --- LIGHTING ---
+scene.add(new THREE.AmbientLight(0x6b21a8, 1.4));
+const dirLight = new THREE.DirectionalLight(0xff4fd8, 1.8);
+dirLight.position.set(80, 180, 60);
+scene.add(dirLight);
+
+// --- NEON GRID GROUND ---
+const grid = new THREE.GridHelper(1200, 120, 0xff4fd8, 0x2e1065);
+scene.add(grid);
+
+const groundGeo = new THREE.PlaneGeometry(1200, 1200);
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x090418, roughness: 0.85 });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.05;
+scene.add(ground);
+
+// --- PROCEDURAL CITY SKYLINE & DIVE TOWERS ---
+const colliders = [];
+const buildingColors = [0x1e1b4b, 0x311042, 0x172554, 0x271033];
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 });
+
+function addBuilding(x, z, w, h, d) {
+  const geo = new THREE.BoxGeometry(w, h, d);
+  const mat = new THREE.MeshStandardMaterial({
+    color: buildingColors[Math.floor(Math.random() * buildingColors.length)],
+    roughness: 0.35,
+    metalness: 0.6
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, h / 2, z);
+  scene.add(mesh);
+
+  const wire = new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat);
+  mesh.add(wire);
+
+  colliders.push({ minX: x - w / 2, maxX: x + w / 2, maxY: h, minZ: z - d / 2, maxZ: z + d / 2 });
+}
+
+// Spawn city blocks leaving open freestyle alleys
+for (let gx = -5; gx <= 5; gx++) {
+  for (let gz = -5; gz <= 5; gz++) {
+    if (Math.abs(gx) <= 1 && Math.abs(gz) <= 1) continue; // Spawn plaza
+    const x = gx * 55 + (Math.random() - 0.5) * 10;
+    const z = gz * 55 + (Math.random() - 0.5) * 10;
+    const w = 18 + Math.random() * 14;
+    const d = 18 + Math.random() * 14;
+    const h = 25 + Math.random() * 115;
+    addBuilding(x, z, w, h, d);
+  }
+}
+
+// --- GLOWING FREESTYLE GATES & POWERLOOP RINGS ---
+const gates = [];
+const gateGeo = new THREE.TorusGeometry(6.5, 0.35, 12, 36);
+const gateMat = new THREE.MeshBasicMaterial({ color: 0xff4fd8 });
+const gatePositions = [
+  [0, 14, -45, 0],
+  [0, 28, -95, 0],
+  [55, 22, -95, Math.PI / 2],
+  [55, 45, -35, 0],
+  [-55, 18, -60, Math.PI / 4],
+  [0, 55, 45, 0],
+  [-45, 12, 35, 0]
+];
+
+gatePositions.forEach(([x, y, z, ry]) => {
+  const gate = new THREE.Mesh(gateGeo, gateMat.clone());
+  gate.position.set(x, y, z);
+  gate.rotation.y = ry;
+  scene.add(gate);
+  gates.push({ mesh: gate, cooldown: 0 });
+});
+
+// --- AIR65 II ACRO PHYSICS STATE ---
+const quad = {
+  pos: new THREE.Vector3(0, 8, 15),
+  vel: new THREE.Vector3(0, 0, 0),
+  quat: new THREE.Quaternion(),
+  angVel: new THREE.Vector3(0, 0, 0),
+  uptiltDeg: 25,
+  score: 0,
+  pitchAccum: 0,
+  rollAccum: 0
+};
+
+// Betaflight-style SuperRate curve
+function applyRates(input, rcRate = 1.15, superRate = 0.72, expo = 0.15) {
+  const abs = Math.abs(input);
+  const expoVal = input * (1 - expo) + input * input * input * expo;
+  const maxRate = 200 * rcRate / (1 - superRate);
+  const curved = expoVal * (200 * rcRate) / (1 - abs * superRate);
+  return THREE.MathUtils.degToRad(Math.min(Math.max(curved, -maxRate), maxRate));
+}
+
+// --- INPUT HANDLING (TOUCH + DUALSENSE GAMEPAD + KEYBOARD) ---
+let centerThrottle = false;
+const stickState = { throttle: 0, yaw: 0, pitch: 0, roll: 0 };
+const touchAxes = { lx: 0, ly: -1, rx: 0, ry: 0 };
+const keys = {};
+
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (e.code === 'KeyR') resetQuad();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+function bindStick(zoneId, knobId, isLeft) {
+  const zone = document.getElementById(zoneId);
+  const knob = document.getElementById(knobId);
+  const maxR = 44;
+  let activeId = null;
+
+  function updateTouch(clientX, clientY) {
+    const rect = zone.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) { dx = (dx / dist) * maxR; dy = (dy / dist) * maxR; }
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    const nx = dx / maxR;
+    const ny = -dy / maxR;
+    if (isLeft) { touchAxes.lx = nx; touchAxes.ly = ny; }
+    else { touchAxes.rx = nx; touchAxes.ry = ny; }
+  }
+
+  function resetStick() {
+    activeId = null;
+    if (isLeft && !centerThrottle) {
+      knob.style.transform = `translate(0px, ${maxR}px)`;
+      touchAxes.lx = 0; touchAxes.ly = -1;
+    } else {
+      knob.style.transform = `translate(0px, 0px)`;
+      if (isLeft) { touchAxes.lx = 0; touchAxes.ly = 0; }
+      else { touchAxes.rx = 0; touchAxes.ry = 0; }
+    }
+  }
+
+  resetStick();
+
+  zone.addEventListener('pointerdown', e => {
+    zone.setPointerCapture(e.pointerId);
+    activeId = e.pointerId;
+    initAudio();
+    updateTouch(e.clientX, e.clientY);
+  });
+  zone.addEventListener('pointermove', e => { if (e.pointerId === activeId) updateTouch(e.clientX, e.clientY); });
+  zone.addEventListener('pointerup', e => { if (e.pointerId === activeId) resetStick(); });
+  zone.addEventListener('pointercancel', e => { if (e.pointerId === activeId) resetStick(); });
+}
+
+bindStick('left-zone', 'left-knob', true);
+bindStick('right-zone', 'right-knob', false);
+
+// --- WEB AUDIO 25,000KV MOTOR HUM ---
+let audioCtx = null, osc = null, gainNode = null;
+function initAudio() {
+  if (audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  osc = audioCtx.createOscillator();
+  gainNode = audioCtx.createGain();
+  osc.type = 'sawtooth';
+  osc.frequency.value = 180;
+  gainNode.gain.value = 0.02;
+  osc.connect(gainNode);
+  gainNode.connect(audioCtx.destination);
+  osc.start();
+}
+
+// --- UI BUTTONS ---
+const thrBtn = document.getElementById('thr-btn');
+thrBtn.addEventListener('click', () => {
+  centerThrottle = !centerThrottle;
+  thrBtn.textContent = centerThrottle ? 'THR: CENTER-0' : 'THR: BOTTOM-0';
+  touchAxes.ly = centerThrottle ? 0 : -1;
+  document.getElementById('left-knob').style.transform = centerThrottle ? 'translate(0px, 0px)' : 'translate(0px, 44px)';
+});
+
+const camBtn = document.getElementById('cam-btn');
+const tilts = [15, 25, 35, 45];
+let tiltIdx = 1;
+camBtn.addEventListener('click', () => {
+  tiltIdx = (tiltIdx + 1) % tilts.length;
+  quad.uptiltDeg = tilts[tiltIdx];
+  camBtn.textContent = `UPTILT: ${quad.uptiltDeg}°`;
+});
+
+function resetQuad() {
+  quad.pos.set(0, 8, 15);
+  quad.vel.set(0, 0, 0);
+  quad.quat.identity();
+  quad.angVel.set(0, 0, 0);
+  quad.pitchAccum = 0;
+  quad.rollAccum = 0;
+}
+document.getElementById('rst-btn').addEventListener('click', resetQuad);
+
+const banner = document.getElementById('trick-banner');
+let bannerTimer = 0;
+function triggerTrick(label, pts) {
+  quad.score += pts;
+  document.getElementById('pts-val').textContent = quad.score;
+  banner.textContent = `${label} +${pts}`;
+  banner.style.opacity = '1';
+  bannerTimer = 1.4;
+}
+
+// --- GAMEPAD POLLING (PS5 DUALSENSE) ---
+function pollInputs() {
+  let padActive = false;
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const p of pads) {
+    if (p && p.connected) {
+      padActive = true;
+      document.getElementById('pad-status').textContent = 'DUALSENSE LOCKED';
+      document.getElementById('sticks-layer').style.opacity = '0.22';
+      const dead = v => Math.abs(v) < 0.06 ? 0 : v;
+      const ly = -dead(p.axes[1]);
+      stickState.yaw = -dead(p.axes[0]);
+      stickState.roll = -dead(p.axes[2]);
+      stickState.pitch = -dead(p.axes[3]);
+      stickState.throttle = centerThrottle ? Math.max(0, (ly + 1) * 0.5) : Math.max(0, (ly + 1) * 0.5);
+      if (p.buttons[3]?.pressed) resetQuad(); // Triangle resets
+      break;
+    }
+  }
+
+  if (!padActive) {
+    document.getElementById('pad-status').textContent = 'TOUCH MODE 2';
+    document.getElementById('sticks-layer').style.opacity = '1';
+    stickState.yaw = -touchAxes.lx;
+    stickState.roll = -touchAxes.rx;
+    stickState.pitch = touchAxes.ry;
+    stickState.throttle = centerThrottle
+      ? THREE.MathUtils.clamp(0.42 + touchAxes.ly * 0.58, 0, 1)
+      : THREE.MathUtils.clamp((touchAxes.ly + 1) * 0.5, 0, 1);
+
+    // MacBook keyboard fallback (WASD + Arrows)
+    if (keys['KeyW']) stickState.throttle = 0.85;
+    if (keys['KeyS']) stickState.throttle = 0.1;
+    if (keys['KeyA']) stickState.yaw = 0.7;
+    if (keys['KeyD']) stickState.yaw = -0.7;
+    if (keys['ArrowUp']) stickState.pitch = 0.7;
+    if (keys['ArrowDown']) stickState.pitch = -0.7;
+    if (keys['ArrowLeft']) stickState.roll = 0.7;
+    if (keys['ArrowRight']) stickState.roll = -0.7;
+  }
+}
+
+// --- MAIN PHYSICS & RENDER LOOP ---
+const clock = new THREE.Clock();
+const upVec = new THREE.Vector3();
+const eulerStep = new THREE.Euler(0, 0, 0, 'YXZ');
+const deltaQuat = new THREE.Quaternion();
+const camOffsetQuat = new THREE.Quaternion();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  pollInputs();
+
+  // Angular rates (Acro mode)
+  const targetPitch = applyRates(stickState.pitch);
+  const targetRoll = applyRates(stickState.roll);
+  const targetYaw = applyRates(stickState.yaw, 1.05, 0.65);
+
+  quad.angVel.x = THREE.MathUtils.lerp(quad.angVel.x, targetPitch, 18 * dt);
+  quad.angVel.z = THREE.MathUtils.lerp(quad.angVel.z, targetRoll, 18 * dt);
+  quad.angVel.y = THREE.MathUtils.lerp(quad.angVel.y, targetYaw, 18 * dt);
+
+  eulerStep.set(quad.angVel.x * dt, quad.angVel.y * dt, quad.angVel.z * dt, 'YXZ');
+  deltaQuat.setFromEuler(eulerStep);
+  quad.quat.multiply(deltaQuat).normalize();
+
+  // Trick detection (full 360° flips/rolls while airborne)
+  if (quad.pos.y > 4) {
+    quad.pitchAccum += quad.angVel.x * dt;
+    quad.rollAccum += quad.angVel.z * dt;
+    if (Math.abs(quad.pitchAccum) >= Math.PI * 1.85) {
+      triggerTrick(quad.pitchAccum > 0 ? 'POWERLOOP' : 'MATTY FLIP', 500);
+      quad.pitchAccum = 0;
+    }
+    if (Math.abs(quad.rollAccum) >= Math.PI * 1.85) {
+      triggerTrick('BARREL ROLL', 350);
+      quad.rollAccum = 0;
+    }
+  } else {
+    quad.pitchAccum = 0;
+    quad.rollAccum = 0;
+  }
+
+  // Thrust, Gravity & Air Drag (Air65 II snappy 1S feel)
+  upVec.set(0, 1, 0).applyQuaternion(quad.quat);
+  const thrustAccel = Math.pow(stickState.throttle, 1.35) * 46.0;
+  quad.vel.addScaledVector(upVec, thrustAccel * dt);
+  quad.vel.y -= 16.5 * dt; // Gravity
+  quad.vel.multiplyScalar(Math.pow(0.68, dt)); // Air drag
+  quad.pos.addScaledVector(quad.vel, dt);
+
+  // Ground & Building Collisions (bouncy whoop duct behavior)
+  if (quad.pos.y < 0.8) {
+    quad.pos.y = 0.8;
+    quad.vel.y = Math.max(0, -quad.vel.y * 0.35);
+    quad.vel.x *= 0.85;
+    quad.vel.z *= 0.85;
+  }
+
+  for (const b of colliders) {
+    if (quad.pos.x > b.minX - 0.8 && quad.pos.x < b.maxX + 0.8 &&
+        quad.pos.z > b.minZ - 0.8 && quad.pos.z < b.maxZ + 0.8 &&
+        quad.pos.y < b.maxY + 0.8) {
+      quad.vel.multiplyScalar(-0.45);
+      quad.pos.addScaledVector(quad.vel, dt * 2.5);
+    }
+  }
+
+  // Gate triggers
+  for (const g of gates) {
+    if (g.cooldown > 0) g.cooldown -= dt;
+    if (g.cooldown <= 0 && quad.pos.distanceTo(g.mesh.position) < 6.5) {
+      g.cooldown = 3.0;
+      g.mesh.material.color.setHex(0x38bdf8);
+      setTimeout(() => g.mesh.material.color.setHex(0xff4fd8), 600);
+      triggerTrick('GATE GAP', 250);
+    }
+  }
+
+  // Camera position + FPV uptilt
+  camera.position.copy(quad.pos);
+  camOffsetQuat.setFromAxisAngle(new THREE.Vector3(1, 0, 0), THREE.MathUtils.degToRad(quad.uptiltDeg));
+  camera.quaternion.copy(quad.quat).multiply(camOffsetQuat);
+
+  // Update motor audio pitch
+  if (osc && audioCtx && audioCtx.state === 'running') {
+    osc.frequency.setTargetAtTime(160 + stickState.throttle * 520, audioCtx.currentTime, 0.04);
+  }
+
+  // OSD telemetry
+  document.getElementById('alt-val').textContent = `${Math.round(quad.pos.y)}m`;
+  document.getElementById('spd-val').textContent = `${Math.round(quad.vel.length() * 3.6)}`;
+  if (bannerTimer > 0) {
+    bannerTimer -= dt;
+    if (bannerTimer <= 0) banner.style.opacity = '0';
+  }
+
+  renderer.render(scene, camera);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+animate();
+</script>
+</body>
+</html>
